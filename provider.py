@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from typing import Any
 
@@ -160,7 +161,8 @@ class VaultMemoryProvider(MemoryProvider):
         return "Possibly relevant saved notes (verify dated facts before relying on them):\n" + "\n".join(lines)
 
     def recall_status(self) -> RecallStatus | None:
-        return self._status
+        # MEMORY_STEM_RECALL_STATUS=0 hides the "recalled N memories" line in chat; recall itself still runs.
+        return None if os.environ.get("MEMORY_STEM_RECALL_STATUS") == "0" else self._status
 
     def sync_turn(self, user_content: str, assistant_content: str, **kwargs) -> None:
         pass  # deliberate: no auto-capture of conversation

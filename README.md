@@ -22,6 +22,7 @@ The first time it starts, Memory Stem downloads a small embedding model (`BAAI/b
 |----------|----------|-------------|
 | `VAULT_DIR` | yes | Folder of markdown notes (the vault). Other notes here are searchable, read-only |
 | `VAULT_MEMORY_DIR` | no | Where memories are written. Default `$VAULT_DIR/Memory` |
+| `MEMORY_STEM_RECALL_STATUS` | no | Set to `0` to hide the "recalled N memories" line in chat. Recall still runs |
 
 There is no default path. If neither variable is set, the provider reports itself unavailable.
 
