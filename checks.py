@@ -1,10 +1,13 @@
 """Checks run on every memory write. They return warnings to the agent and never block the write.
 Each one catches a mistake that really happened: a rewrite that dropped wording the eval cases needed,
-a supersede that retired a note on a different topic, and a new note saved beside one that already said it."""
+a supersede that retired a note on a different topic, a new note saved beside one that already said it, and
+a new address saved beside current notes that still gave the old one."""
 from __future__ import annotations
 
 import json
 import re
+
+from .stale import dates_in
 
 _STOP = frozenset("that this with from have about when what which where your into they them their there were been also than "
                   "only more most just like some such then very will would should could does john john's".split())
@@ -14,6 +17,34 @@ LOST_TOO_MUCH = 0.6
 # Cosine at which a new note probably repeats an existing one. Measured 2026-10-15 on 27 past supersede pairs and 63 current
 # notes: 0.90 caught 15/27 with 0 false alarms; 0.85 caught 20/27 but warned on 6 distinct notes (closest distinct pair 0.888).
 DUPLICATE = 0.9
+# Cosine at which a note that states a different specific probably contradicts it. Measured 2026-11-30 on the vault's 207
+# supersede pairs (each replacement re-saved without supersedes) and 230 current notes: 0.85 flagged 66 of the 77 pairs
+# whose replacement stated a new specific, and warned on 19/230 (8%) ordinary saves. 0.80 flagged 74/77 but warned on 30%;
+# also counting notes that share an `about` entity a little lower added 6 pairs and tripled the warnings.
+CONFLICT = 0.85
+
+_SPECIFIC = {
+    "address": re.compile(r"\[[0-9a-f:]+\](?::\d+)?|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\blocalhost:\d+\b|\b[a-z][\w-]*(?:\.[\w-]+)+:\d{2,5}\b"),
+    "email": re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"),
+    "amount": re.compile(r"\$\s?\d[\d,]*(?:\.\d+)?k?\b"),
+    "time": re.compile(r"\b\d{1,2}(?::\d\d)?\s?[ap]\.?m\b"),
+}
+
+
+def specifics(text: str, created: str = "") -> dict[str, set[str]]:
+    """Checkable details by kind: addresses and ports, emails, dollar amounts, clock times, dates."""
+    t = text.lower()
+    out = {k: {m.replace(" ", "").replace(",", "") for m in rx.findall(t)} for k, rx in _SPECIFIC.items()}
+    out["date"] = {d.isoformat() for d in dates_in(text, created)}
+    return {k: v for k, v in out.items() if v}
+
+
+def clashes(new: str, old: str, created_old: str = "") -> list[str]:
+    """Details the new note states that the old one gives differently: a kind both notes have, with a value only the
+    new one has. Restating the old values, or leaving some out, is not a clash."""
+    a, b = specifics(new), specifics(old, created_old)
+    return [f"{k} {', '.join(sorted(a[k] - b[k]))} here vs {', '.join(sorted(b[k]))}"
+            for k in sorted(a.keys() & b.keys()) if a[k] - b[k]]
 
 
 def _words(text: str) -> set[str]:

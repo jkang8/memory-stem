@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 from . import checks
-from .notes import NoteStore
+from .notes import Note, NoteStore
 from .search import Searcher
 from .stale import warn
 
@@ -71,7 +71,7 @@ class Tools:
         if not self.writable:
             raise ValueError("memory writes are disabled in this context")
         old = self.store.get(supersedes) if supersedes else None
-        similar = [] if supersedes else self._similar(content)
+        near = [] if supersedes else self._neighbors(content)  # before the save, so the new note isn't its own neighbor
         if old is not None and not about:
             about = old.about  # a correction keeps what the note was about
         n = self.store.add(content, title=title, tags=tuple(tags), expires=expires, supersedes=supersedes,
@@ -82,13 +82,11 @@ class Tools:
         if old is not None:
             others = [x.body for x in self.store.all() if x.active() and x.id not in (n.id, old.id)]
             notes += checks.review_supersede(old.body, n.body, others)
-        if similar:
-            notes.append("existing notes may already say this; if so, pass supersedes=<id> instead: " + "; ".join(similar))
+        notes += self._overlap(content, near)
         return {**out, "warning": " | ".join(notes)} if notes else out
 
-    def _similar(self, content: str) -> list[str]:
-        """Current memories nearly identical in meaning: likely duplicates. Search ranking alone flagged 62 of 63 notes,
-        so this uses raw cosine against checks.DUPLICATE instead."""
+    def _neighbors(self, content: str) -> list[tuple[Note, float]]:
+        """The 5 current memories closest in meaning, by raw cosine (search ranking alone flagged 62 of 63 notes)."""
         try:
             qv = self.searcher.embedder.embed([content])
             if qv is None:
@@ -96,11 +94,24 @@ class Tools:
             hits = self.searcher.index.semantic(qv[0], 5)
         except Exception:
             return []
+        return [(m, c) for i, c in hits if ":" not in i and (m := self.store.get(i)) and m.active()]
+
+    @staticmethod
+    def _overlap(content: str, near: list[tuple[Note, float]]) -> list[str]:
+        """Warnings for neighbors that state a different specific (likely contradictions), else nearly repeat it (duplicates)."""
+        clash, dup = [], []
+        for m, c in near:
+            if c >= checks.CONFLICT and (diff := checks.clashes(content, m.body, m.created)):
+                clash.append(f"{m.id} ({m.title}: {'; '.join(diff)})")
+            elif c >= checks.DUPLICATE:
+                dup.append(f"{m.id} ({m.title}, {c:.2f})")
         out = []
-        for i, c in hits:
-            m = self.store.get(i) if c >= checks.DUPLICATE and ":" not in i else None
-            if m and m.active():
-                out.append(f"{m.id} ({m.title}, {c:.2f})")
+        if clash:
+            ids = " or ".join(f"supersedes={x.split()[0]}" for x in clash)
+            out.append(f"this may contradict current notes that give a different detail: {'; '.join(clash)}. "
+                       f"If this replaces one, pass {ids}; if both are true, say so in the text")
+        if dup:
+            out.append("existing notes may already say this; if so, pass supersedes=<id> instead: " + "; ".join(dup))
         return out
 
     def _search(self, query, limit=5):
@@ -134,10 +145,12 @@ class Tools:
         if supersedes and old is None:
             raise KeyError(f"no memory with id {supersedes}")
         about = about or (old.about if old else ())
+        near = [] if supersedes else self._neighbors(content)
         n = self.inbox.add(content, title=title, tags=tuple(tags), expires=expires, supersedes=supersedes,
                            source="ms_draft", mark_old=False, questions=tuple(questions), basis=basis, about=tuple(about))
         out = {"ok": True, "id": n.id, "note": n.title, "status": "draft; not recalled until the user approves it"}
-        return {**out, "warning": w} if (w := warn(content, expires)) else out
+        notes = ([w] if (w := warn(content, expires)) else []) + self._overlap(content, near)
+        return {**out, "warning": " | ".join(notes)} if notes else out
 
     def _pick(self, id):
         drafts = self.inbox.all()

@@ -43,6 +43,8 @@ Optional files in the memory folder. Edits take effect on the next turn.
 | `ms_forget` | Hide a memory from recall. The file is kept |
 | `ms_verify` | Mark a memory as confirmed still true today. Recall shows it "as of" that date |
 
+`ms_remember` and `ms_draft` always save, but they can return a `warning`. It flags a past date with no `expires`, a near-duplicate of a current note, or a current note on the same subject that gives a different address, email, dollar amount, time or date. For the last two, pass `supersedes=<id>` if the new note replaces the old one.
+
 A note tagged `event` with an `expires` date shows up once a day in the two weeks before it expires, even when nothing in the chat matches it.
 
 Memory Stem regenerates `Index.md` (every current memory) and `About/<subject>.md` (one page per `about` subject, so Obsidian's graph links related notes). Don't edit them by hand.
