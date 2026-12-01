@@ -51,9 +51,19 @@ class Note:
         """Last day the note was known true: verified if set, else created."""
         return max(self.verified, self.created)
 
+    def index_title(self) -> str:
+        """The title without the collision suffixes add() and move_to() put in file names: the last 4 hex of this
+        note's id, then of the note it supersedes (a supersede that reuses the old title stacks them). Matching the
+        ids, not any 4-hex word, keeps titles like "Taxes 2025" or "Corner cafe" whole."""
+        title = self.title
+        for tail in (self.id[-4:], self.supersedes[-4:]):
+            if tail and title.endswith(f" {tail}"):
+                title = title[: -len(tail) - 1]
+        return title
+
     def search_text(self) -> str:
         # `about` is keyword-indexed only (index.py): embedding the names diluted meaning and cost 2/125 recall
-        return f"{self.title}. {self.body}" + (" Questions: " + " ".join(self.questions) if self.questions else "")
+        return f"{self.index_title()}. {self.body}" + (" Questions: " + " ".join(self.questions) if self.questions else "")
 
 
 def check_secret(text: str) -> None:

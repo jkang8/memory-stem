@@ -10,6 +10,8 @@ from pathlib import Path
 from .embedder import Embedder
 from .notes import Note
 
+TEXT_VERSION = 2  # bump when Note.search_text() or the indexed fields change, so old indexes re-embed on open
+
 _STOP = frozenset(
     "a an and are as at be but by do for from how i in is it me my of on or so that the this to was what when where "
     "which who why with you your am can did does will would should could about".split()
@@ -32,11 +34,12 @@ class Index:
             self._db.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)")
             self._db.execute("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, mtime REAL, vec BLOB)")
             self._db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(title, body, tokenize='porter unicode61')")
+            key = f"{embedder.name} text{TEXT_VERSION}"
             old = self._db.execute("SELECT v FROM meta WHERE k='model'").fetchone()
-            if not old or old[0] != embedder.name:  # a different model makes old vectors meaningless
+            if not old or old[0] != key:  # a different model or indexed text makes old vectors meaningless
                 self._db.execute("DELETE FROM notes")
                 self._db.execute("DELETE FROM fts")
-                self._db.execute("INSERT OR REPLACE INTO meta VALUES('model', ?)", (embedder.name,))
+                self._db.execute("INSERT OR REPLACE INTO meta VALUES('model', ?)", (key,))
 
     def sync(self, notes: list[Note]) -> tuple[int, int]:
         """Make the index match the active notes. Returns (indexed, removed)."""
@@ -53,7 +56,7 @@ class Index:
                     cur = self._db.execute(
                         "INSERT INTO notes(id, mtime, vec) VALUES(?,?,?)",
                         (n.id, n.mtime, vecs[k].tobytes() if vecs is not None else None))
-                    self._db.execute("INSERT INTO fts(rowid, title, body) VALUES(?,?,?)", (cur.lastrowid, n.title, " ".join((n.body, *n.about, *n.questions))))
+                    self._db.execute("INSERT INTO fts(rowid, title, body) VALUES(?,?,?)", (cur.lastrowid, n.index_title(), " ".join((n.body, *n.about, *n.questions))))
             self._cache = None
             return len(stale), len(gone)
 
