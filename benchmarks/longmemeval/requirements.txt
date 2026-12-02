@@ -1,0 +1,4 @@
+# Benchmark-only dependencies; the plugin itself does not need these.
+fastembed
+numpy
+rank_bm25

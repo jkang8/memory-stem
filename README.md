@@ -66,6 +66,22 @@ Hotel is Harbor Inn, Oct 18-24.
 
 Notes are the source of truth. The search index (SQLite plus local [fastembed](https://github.com/qdrant/fastembed) embeddings) is a cache and rebuilds from the files. Files that look like credentials are never indexed, and neither are vault pages with no prose (link indexes, Dataview dashboards, lists of IDs). Pasting only a code, token or URL recalls nothing.
 
+## Benchmark
+
+Session-level retrieval on [LongMemEval](https://github.com/xiaowu0162/LongMemEval)-S (ICLR 2025): each haystack chat session (user turns only) is one note, the question is the query, and a hit is a session that holds the answer. Abstention questions and questions whose evidence is only in assistant turns are excluded, as in the official retrieval eval (n = 419).
+
+| System | recall_any@5 | recall_all@5 | ndcg@5 | recall_any@10 | recall_all@10 | ndcg@10 |
+|---|---|---|---|---|---|---|
+| Memory Stem, production path (top 3, 1500-char budget: what recall injects) | 0.854 | 0.537 | 0.700 | – | – | – |
+| Memory Stem, ranking only (cutoffs off, top 10) | 0.969 | 0.907 | 0.913 | 0.988 | 0.959 | 0.924 |
+| Official flat-bm25 baseline, same data | 0.888 | 0.742 | 0.772 | 0.926 | 0.823 | 0.794 |
+
+The production path returns 1.67 notes per question on average. Its length-aware floor and long-note chunking were tuned on a fixed-seed half of the questions and checked once on the other half; the table covers all 419.
+
+What this is not: it is not question-answering accuracy (no LLM reads the results), it is not the larger M split that the paper's retrieval tables use, and it is not comparable to end-to-end, LLM-judged memory scores. Recall is also checked against a private regression set of real questions, which stays out of this repo.
+
+Reproduce: see [benchmarks/longmemeval](benchmarks/longmemeval/README.md). A full run takes about 30 minutes on an Apple M6 Mac mini (CPU only).
+
 ## Development
 
 Commands, layout and the rules for changes are in [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
