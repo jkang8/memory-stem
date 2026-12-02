@@ -5,12 +5,13 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+from itertools import accumulate
 from pathlib import Path
 
-from .embedder import Embedder
+from .embedder import Embedder, chunks
 from .notes import Note
 
-TEXT_VERSION = 2  # bump when Note.search_text() or the indexed fields change, so old indexes re-embed on open
+TEXT_VERSION = 3  # bump when Note.search_text(), chunking or the indexed fields change, so old indexes re-embed on open
 
 _STOP = frozenset(
     "a an and are as at be but by do for from how i in is it me my of on or so that the this to was what when where "
@@ -48,14 +49,15 @@ class Index:
             known = dict(self._db.execute("SELECT id, mtime FROM notes"))
             gone = [i for i in known if i not in active]
             stale = [n for n in active.values() if known.get(n.id) != n.mtime]
-            vecs = self.embedder.embed([n.search_text() for n in stale]) if stale else None
+            parts = [chunks(n.search_text()) for n in stale]  # a long note stores one vector per chunk, back to back
+            flat = self.embedder.embed([c for p in parts for c in p]) if stale else None
+            ends = list(accumulate(len(p) for p in parts))
             with self._db:
                 for i in gone + [n.id for n in stale]:
                     self._drop(i)
                 for k, n in enumerate(stale):
-                    cur = self._db.execute(
-                        "INSERT INTO notes(id, mtime, vec) VALUES(?,?,?)",
-                        (n.id, n.mtime, vecs[k].tobytes() if vecs is not None else None))
+                    vec = flat[ends[k] - len(parts[k]):ends[k]].tobytes() if flat is not None else None
+                    cur = self._db.execute("INSERT INTO notes(id, mtime, vec) VALUES(?,?,?)", (n.id, n.mtime, vec))
                     self._db.execute("INSERT INTO fts(rowid, title, body) VALUES(?,?,?)", (cur.lastrowid, n.index_title(), " ".join((n.body, *n.about, *n.questions))))
             self._cache = None
             return len(stale), len(gone)
@@ -78,14 +80,27 @@ class Index:
     def semantic(self, qvec, k: int = 20) -> list[tuple[str, float]]:
         import numpy as np
 
-        with self._lock:
-            if self._cache is None:
-                rows = self._db.execute("SELECT id, vec FROM notes WHERE vec IS NOT NULL").fetchall()
-                ids = [r[0] for r in rows]
-                mat = np.vstack([np.frombuffer(r[1], dtype="float32") for r in rows]) if rows else np.zeros((0, len(qvec)), "float32")
-                self._cache = (ids, mat)
-            ids, mat = self._cache
+        ids, mat, starts, _ = self._load(len(qvec))
         if not ids:
             return []
-        sims = mat @ qvec
+        sims = np.maximum.reduceat(mat @ qvec, starts)  # a note scores as its best chunk
         return [(ids[i], float(sims[i])) for i in np.argsort(-sims)[:k]]
+
+    def words(self, note_id: str) -> int:
+        """Word count of a note's indexed text (0 if unknown). Long notes match short queries at lower cosine."""
+        return self._cache[3].get(note_id, 0) if self._cache else 0
+
+    def _load(self, dim: int):
+        """(ids, chunk matrix, first chunk row of each note, word counts), built once per sync."""
+        import numpy as np
+
+        with self._lock:
+            if self._cache is not None:
+                return self._cache
+            rows = self._db.execute("SELECT n.id, n.vec, f.title, f.body FROM notes n JOIN fts f ON f.rowid = n.rowid "
+                                    "WHERE n.vec IS NOT NULL").fetchall()
+            vecs = [np.frombuffer(r[1], dtype="float32").reshape(-1, dim) for r in rows]
+            starts = np.cumsum([0] + [len(v) for v in vecs[:-1]]) if rows else np.zeros(0, int)
+            mat = np.vstack(vecs) if rows else np.zeros((0, dim), "float32")
+            self._cache = ([r[0] for r in rows], mat, starts, {r[0]: len(f"{r[2]} {r[3]}".split()) for r in rows})
+            return self._cache

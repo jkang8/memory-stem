@@ -18,6 +18,16 @@ class Embedder:
         return self.embed([text])
 
 
+def chunks(text: str, size: int = 256, overlap: int = 32, limit: int = 350) -> list[str]:
+    """Split text past `limit` words into overlapping windows, so a model with a 512-token cap still sees the tail.
+    Text at or under the limit stays whole, so short notes embed exactly as before."""
+    words = text.split()
+    if len(words) <= limit:
+        return [text]
+    step = size - overlap
+    return [" ".join(words[i:i + size]) for i in range(0, len(words) - overlap, step)]
+
+
 # bge models are trained to see this instruction on queries (not on documents); measured: fewer junk hits at the same recall
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 

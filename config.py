@@ -24,6 +24,8 @@ class Settings:
     vault_penalty: float = 0.08  # cosine subtracted from non-Memory vault notes
     strong_cosine: float = 0.62  # at or above this, meaning alone is enough
     min_cosine: float = 0.60  # swept with the whole vault indexed; recall 18/18, junk 0/8
+    long_words: int = 200  # notes longer than this (~95th pct of memory notes) use long_min_cosine: short queries score lower against long text
+    long_min_cosine: float = 0.52  # LongMemEval dev split + tuned junk margin (long junk hits peak ~0.49); middle band still needs a keyword
 
     @property
     def vault_dir(self) -> Path:
