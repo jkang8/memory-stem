@@ -86,21 +86,42 @@ def injected(hits, notes: dict[str, Note], max_chars: int) -> list:
     return out
 
 
-def run_question(entry, emb, tmp: Path, model_cache: Path) -> dict[str, dict[str, float]]:
-    from rank_bm25 import BM25Okapi
-
-    texts, ids, gold = corpus(entry)
+def index_sessions(texts: list[str], dates: list[str], emb, tmp: Path, model_cache: Path) -> tuple[Settings, Index, dict[str, Note]]:
+    """A throwaway vault with one note per session (note id s000, s001, ... in haystack order), indexed as production does."""
     s = Settings(notes_dir=tmp / "Memory", index_path=tmp / "index.sqlite", model_cache=model_cache)
     s.notes_dir.mkdir(parents=True)
-    for i, (text, date) in enumerate(zip(texts, entry["haystack_dates"], strict=True)):
+    for i, (text, date) in enumerate(zip(texts, dates, strict=True)):
         p = s.notes_dir / f"{_title_from(text)} {i:03d}.md"  # one note per session, written the way NoteStore reads it
         p.write_text(render(Note(id=f"s{i:03d}", title=p.stem, body=text, created=date[:10].replace("/", "-"), path=p)), encoding="utf-8")
     notes = {n.id: n for n in NoteStore(s.notes_dir).all()}
     idx = Index(s.index_path, emb)
     idx.sync(list(notes.values()))
+    return s, idx, notes
+
+
+def ranking_searcher(s: Settings, idx: Index, emb) -> Searcher:
+    """The production searcher with every cutoff off: ranking quality alone."""
+    return Searcher(idx, emb, min_cosine=-2.0, strong_cosine=-2.0, rel_margin=1.0, vault_penalty=s.vault_penalty)
+
+
+def load(split: str, data_dir: Path) -> list[dict]:
+    """The LongMemEval split, downloaded on first use."""
+    path = data_dir / FILES[split]
+    if not path.exists():
+        data_dir.mkdir(parents=True, exist_ok=True)
+        print(f"downloading {FILES[split]} ...", flush=True)
+        urllib.request.urlretrieve(URL.format(FILES[split]), path)  # noqa: S310 fixed https URL
+    return json.loads(path.read_text())
+
+
+def run_question(entry, emb, tmp: Path, model_cache: Path) -> dict[str, dict[str, float]]:
+    from rank_bm25 import BM25Okapi
+
+    texts, ids, gold = corpus(entry)
+    s, idx, notes = index_sessions(texts, entry["haystack_dates"], emb, tmp, model_cache)
     q, pos = entry["question"], {f"s{i:03d}": i for i in range(len(texts))}
     prod = Searcher.from_settings(s, idx, emb)
-    ranking = Searcher(idx, emb, min_cosine=-2.0, strong_cosine=-2.0, rel_margin=1.0, vault_penalty=s.vault_penalty)
+    ranking = ranking_searcher(s, idx, emb)
     blank = contentless(q)
     out = {
         "production": [pos[h.id] for h in injected([] if blank else prod.search(q, s.top_k), notes, s.max_chars)],
@@ -119,12 +140,7 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="first N questions only (smoke test)")
     ap.add_argument("--out", type=Path, help="write per-question scores as JSON lines")
     a = ap.parse_args()
-    path = a.data_dir / FILES[a.split]
-    if not path.exists():
-        a.data_dir.mkdir(parents=True, exist_ok=True)
-        print(f"downloading {FILES[a.split]} ...", flush=True)
-        urllib.request.urlretrieve(URL.format(FILES[a.split]), path)  # noqa: S310 fixed https URL
-    data = json.loads(path.read_text())[: a.limit or None]
+    data = load(a.split, a.data_dir)[: a.limit or None]
     emb = MemoEmbedder(DEFAULT_MODEL, a.model_cache)
     rows, skipped, t0 = [], defaultdict(int), time.time()
     for k, e in enumerate(data):

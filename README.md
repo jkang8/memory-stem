@@ -78,9 +78,24 @@ Session-level retrieval on [LongMemEval](https://github.com/xiaowu0162/LongMemEv
 
 The production path returns 1.67 notes per question on average. Its length-aware floor and long-note chunking were tuned on a fixed-seed half of the questions and checked once on the other half; the table covers all 419.
 
-What this is not: it is not question-answering accuracy (no LLM reads the results), it is not the larger M split that the paper's retrieval tables use, and it is not comparable to end-to-end, LLM-judged memory scores. Recall is also checked against a private regression set of real questions, which stays out of this repo.
+What this is not: it is not question-answering accuracy (no LLM reads the results), and it is not the larger M split that the paper's retrieval tables use. Recall is also checked against a private regression set of real questions, which stays out of this repo.
 
-Reproduce: see [benchmarks/longmemeval](benchmarks/longmemeval/README.md). A full run takes about 30 minutes on an Apple M6 Mac mini (CPU only).
+**End-to-end QA (LongMemEval-S, all 500).** Memory Stem's ranking alone (cutoffs off, not the production path) picks the top 5 sessions. The full sessions, with their dates, go into the official reader prompt. Claude Sonnet 5.5 is both reader and grader, using the official per-type judge prompts. The official grader is GPT-4o, so these scores are not directly comparable to published scores from other systems.
+
+| Questions | n | Accuracy (95% CI) |
+|---|---|---|
+| **All** | 500 | **91.2%** (88.4–93.4) |
+| knowledge-update | 78 | 97.4% (91.1–99.3) |
+| multi-session | 133 | 84.2% (77.1–89.4) |
+| single-session-assistant | 56 | 98.2% (90.6–99.7) |
+| single-session-preference | 30 | 83.3% (66.4–92.7) |
+| single-session-user | 70 | 100% (94.8–100) |
+| temporal-reasoning | 133 | 88.7% (82.2–93.0) |
+| abstention (included above) | 30 | 86.7% (70.3–94.7) |
+
+Most errors come from retrieval. When every answer session was in the top 5, 414/421 answers were correct. When any was missing, 16/49 were.
+
+Reproduce: see [benchmarks/longmemeval](benchmarks/longmemeval/README.md). A full retrieval run takes about 30 minutes on an Apple M6 Mac mini (CPU only).
 
 ## Development
 
